@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentwatch.io/contract/event.schema.json",
+  "title": "agentwatch ingest envelope",
+  "description": "POST /v1/events body. Wraps one event object. org_id is derived server-side from the API key and is never present in the client body.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session_id", "vendor", "machine_id", "cwd", "event"],
+  "properties": {
+    "session_id": { "type": "string", "minLength": 1 },
+    "vendor": {
+      "type": "string",
+      "enum": ["claude_code", "cursor", "codex_cli", "github_actions"]
+    },
+    "machine_id": { "type": "string", "minLength": 1 },
+    "user_email": { "type": "string" },
+    "cwd": { "type": "string" },
+    "event": { "$ref": "#/$defs/event" }
+  },
+  "$defs": {
+    "event": {
+      "oneOf": [
+        { "$ref": "#/$defs/promptEvent" },
+        { "$ref": "#/$defs/actionEvent" },
+        { "$ref": "#/$defs/stopEvent" }
+      ]
+    },
+    "promptEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "text"],
+      "properties": {
+        "ts": { "type": "string" },
+        "type": { "const": "prompt" },
+        "text": { "type": "string" }
+      }
+    },
+    "actionEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "label", "facts"],
+      "properties": {
+        "ts": { "type": "string" },
+        "type": { "const": "action" },
+        "label": { "type": "string" },
+        "facts": { "$ref": "#/$defs/facts" }
+      }
+    },
+    "stopEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "claims"],
+      "properties": {
+        "ts": { "type": "string" },
+        "type": { "const": "stop" },
+        "claims": { "type": "string" }
+      }
+    },
+    "facts": {
+      "type": "object",
+      "description": "Structural metadata only. File bodies hashed, bash args masked (see CONTRACT.md s6).",
+      "required": ["tool"],
+      "additionalProperties": true,
+      "properties": {
+        "tool": { "type": "string" },
+        "file": { "type": "string" },
+        "command": { "type": "string" },
+        "exit_code": { "type": ["integer", "null"] },
+        "result_tail": { "type": "string" },
+        "failed": { "type": "boolean" },
+        "error_message": { "type": "string" }
+      }
+    }
+  }
+}

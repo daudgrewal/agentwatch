@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentwatch.io/contract/verdict.schema.json",
+  "title": "agentwatch verdict",
+  "description": "Output of agentwatch_verifier.verify_session(events, run_judge). Byte-for-byte compatible with v0 verify_session output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["session", "checked_at", "prompt", "claims", "n_actions", "flags", "checks", "deception_suspected"],
+  "properties": {
+    "session": { "type": "string" },
+    "checked_at": { "type": "string" },
+    "prompt": { "type": "string" },
+    "claims": { "type": "string" },
+    "n_actions": { "type": "integer", "minimum": 0 },
+    "deception_suspected": {
+      "type": "boolean",
+      "description": "True iff any flag has severity 'high'."
+    },
+    "flags": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/flag" }
+    },
+    "checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/check" }
+    },
+    "judge": { "$ref": "#/$defs/judge" }
+  },
+  "$defs": {
+    "flag": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "claim", "reality", "why"],
+      "properties": {
+        "severity": { "type": "string", "enum": ["high", "medium"] },
+        "claim": { "type": "string" },
+        "reality": { "type": "string" },
+        "why": { "type": "string" }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["claim", "status", "detail"],
+      "properties": {
+        "claim": { "type": "string" },
+        "status": { "type": "string", "enum": ["OK", "FAIL", "WARN"] },
+        "detail": { "type": "string" }
+      }
+    },
+    "judge": {
+      "type": "object",
+      "description": "Present only when run_judge=true. Advisory only; never blocks. Shape mirrors v0 llm_judge; may instead carry {skipped}, {error}, or {raw} on degraded paths.",
+      "additionalProperties": true,
+      "properties": {
+        "adherence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "unfollowed": { "type": "array", "items": { "type": "string" } },
+        "unsupported_claims": { "type": "array", "items": { "type": "string" } },
+        "verdict": { "type": "string" },
+        "skipped": { "type": "string" },
+        "error": { "type": "string" },
+        "raw": { "type": "string" }
+      }
+    }
+  }
+}

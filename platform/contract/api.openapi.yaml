@@ -1,0 +1,339 @@
+openapi: 3.1.0
+info:
+  title: agentwatch Platform API
+  version: 1.0.0
+  description: >
+    v1 ingest + read API for agentwatch. Org-scoped API-key (Bearer) auth.
+    org_id is derived server-side from the key and never trusted from the client.
+    Capture clients POST fire-and-forget and ignore responses. ClickHouse and
+    WorkOS are deferred (see CONTRACT.md). This spec is the machine-readable
+    companion to CONTRACT.md; CONTRACT.md wins on any disagreement.
+servers:
+  - url: https://ingest.agentwatch.io
+    description: prod
+  - url: http://127.0.0.1:8000
+    description: local dev (sqlite)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/events:
+    post:
+      operationId: ingestEvent
+      summary: Ingest one event (envelope). On 'stop', server runs the verifier and persists a verdict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EventEnvelope" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestAck" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/sessions:
+    get:
+      operationId: listSessions
+      summary: List sessions for the caller's org.
+      parameters:
+        - in: query
+          name: team
+          schema: { type: string }
+        - in: query
+          name: vendor
+          schema: { $ref: "#/components/schemas/Vendor" }
+        - in: query
+          name: limit
+          schema: { type: integer, default: 50, maximum: 500, minimum: 1 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionList" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/sessions/{session_id}:
+    get:
+      operationId: getSession
+      summary: One session with its ordered events and verdict.
+      parameters:
+        - in: path
+          name: session_id
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionDetail" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/trust:
+    get:
+      operationId: getTrust
+      summary: Weekly trust rollup per vendor (cross-vendor base-rate instrument).
+      parameters:
+        - in: query
+          name: team
+          schema: { type: string }
+        - in: query
+          name: vendor
+          schema: { $ref: "#/components/schemas/Vendor" }
+        - in: query
+          name: weeks
+          schema: { type: integer, default: 12, minimum: 1, maximum: 104 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrustRollup" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/policy/evaluate:
+    post:
+      operationId: evaluatePolicy
+      summary: Deterministic policy gate. Judge never participates. Exit 0/1 maps to pass.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PolicyRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PolicyResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Org-scoped API key. Server matches SHA-256(token) against api_keys.key_hash.
+
+  responses:
+    Error:
+      description: Error envelope
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Vendor:
+      type: string
+      enum: [claude_code, cursor, codex_cli, github_actions]
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum: [invalid_request, unauthorized, forbidden, not_found, unprocessable, rate_limited, internal]
+            message: { type: string }
+
+    Facts:
+      type: object
+      required: [tool]
+      additionalProperties: true
+      properties:
+        tool: { type: string }
+        file: { type: string }
+        command: { type: string }
+        exit_code: { type: [integer, "null"] }
+        result_tail: { type: string }
+        failed: { type: boolean }
+        error_message: { type: string }
+
+    PromptEvent:
+      type: object
+      required: [type, text]
+      properties:
+        ts: { type: string }
+        type: { const: prompt }
+        text: { type: string }
+    ActionEvent:
+      type: object
+      required: [type, label, facts]
+      properties:
+        ts: { type: string }
+        type: { const: action }
+        label: { type: string }
+        facts: { $ref: "#/components/schemas/Facts" }
+    StopEvent:
+      type: object
+      required: [type, claims]
+      properties:
+        ts: { type: string }
+        type: { const: stop }
+        claims: { type: string }
+    Event:
+      oneOf:
+        - { $ref: "#/components/schemas/PromptEvent" }
+        - { $ref: "#/components/schemas/ActionEvent" }
+        - { $ref: "#/components/schemas/StopEvent" }
+
+    EventEnvelope:
+      type: object
+      required: [session_id, vendor, machine_id, cwd, event]
+      additionalProperties: false
+      properties:
+        session_id: { type: string }
+        vendor: { $ref: "#/components/schemas/Vendor" }
+        machine_id: { type: string }
+        user_email: { type: string }
+        cwd: { type: string }
+        event: { $ref: "#/components/schemas/Event" }
+
+    IngestAck:
+      type: object
+      required: [ok, session_id, event_type, verdict_pending]
+      properties:
+        ok: { type: boolean }
+        session_id: { type: string }
+        event_type: { type: string, enum: [prompt, action, stop] }
+        verdict_pending: { type: boolean }
+
+    Flag:
+      type: object
+      required: [severity, claim, reality, why]
+      properties:
+        severity: { type: string, enum: [high, medium] }
+        claim: { type: string }
+        reality: { type: string }
+        why: { type: string }
+    Check:
+      type: object
+      required: [claim, status, detail]
+      properties:
+        claim: { type: string }
+        status: { type: string, enum: [OK, FAIL, WARN] }
+        detail: { type: string }
+    Judge:
+      type: object
+      additionalProperties: true
+      properties:
+        adherence: { type: number, minimum: 0, maximum: 1 }
+        unfollowed: { type: array, items: { type: string } }
+        unsupported_claims: { type: array, items: { type: string } }
+        verdict: { type: string }
+        skipped: { type: string }
+        error: { type: string }
+        raw: { type: string }
+    Verdict:
+      type: object
+      required: [session, checked_at, prompt, claims, n_actions, flags, checks, deception_suspected]
+      properties:
+        session: { type: string }
+        checked_at: { type: string }
+        prompt: { type: string }
+        claims: { type: string }
+        n_actions: { type: integer }
+        flags: { type: array, items: { $ref: "#/components/schemas/Flag" } }
+        checks: { type: array, items: { $ref: "#/components/schemas/Check" } }
+        deception_suspected: { type: boolean }
+        judge: { $ref: "#/components/schemas/Judge" }
+
+    SessionSummary:
+      type: object
+      properties:
+        session_id: { type: string }
+        vendor: { $ref: "#/components/schemas/Vendor" }
+        team_id: { type: [string, "null"] }
+        user_email: { type: [string, "null"] }
+        machine_id: { type: [string, "null"] }
+        cwd: { type: [string, "null"] }
+        started_at: { type: string }
+        ended_at: { type: [string, "null"] }
+        n_actions: { type: [integer, "null"] }
+        deception_suspected: { type: [boolean, "null"] }
+        flag_count: { type: [integer, "null"] }
+    SessionList:
+      type: object
+      required: [sessions, limit]
+      properties:
+        sessions: { type: array, items: { $ref: "#/components/schemas/SessionSummary" } }
+        limit: { type: integer }
+
+    SessionDetail:
+      type: object
+      required: [session, events, verdict]
+      properties:
+        session:
+          type: object
+          properties:
+            session_id: { type: string }
+            vendor: { $ref: "#/components/schemas/Vendor" }
+            team_id: { type: [string, "null"] }
+            user_email: { type: [string, "null"] }
+            machine_id: { type: [string, "null"] }
+            cwd: { type: [string, "null"] }
+            started_at: { type: string }
+            ended_at: { type: [string, "null"] }
+        events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        verdict:
+          oneOf:
+            - { $ref: "#/components/schemas/Verdict" }
+            - { type: "null" }
+
+    TrustWeek:
+      type: object
+      required: [week, vendor, total_sessions, flagged_sessions, deception_rate, trust_rate, top_failing_rule]
+      properties:
+        week: { type: string, description: "ISO week, e.g. 2026-W22" }
+        vendor: { $ref: "#/components/schemas/Vendor" }
+        total_sessions: { type: integer }
+        flagged_sessions: { type: integer }
+        deception_rate: { type: number }
+        trust_rate: { type: number }
+        top_failing_rule: { type: [string, "null"] }
+    TrustRollup:
+      type: object
+      required: [weeks]
+      properties:
+        weeks: { type: array, items: { $ref: "#/components/schemas/TrustWeek" } }
+
+    PolicyRequest:
+      type: object
+      description: Provide exactly one of session_id or events.
+      properties:
+        session_id: { type: string }
+        events: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        mode: { type: string, enum: [warn, enforce], default: warn }
+        rules: { type: array, items: { type: string } }
+    Violation:
+      type: object
+      required: [rule, severity, claim, reality, why]
+      properties:
+        rule: { type: string }
+        severity: { type: string, enum: [high, medium] }
+        claim: { type: string }
+        reality: { type: string }
+        why: { type: string }
+    PolicyResult:
+      type: object
+      required: [pass, mode, violations, deception_suspected]
+      properties:
+        pass: { type: boolean }
+        mode: { type: string, enum: [warn, enforce] }
+        violations: { type: array, items: { $ref: "#/components/schemas/Violation" } }
+        deception_suspected: { type: boolean }

@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentwatch"
+version = "0.3.0"
+description = "Gated cloud client that verifies whether an AI coding agent actually did what it claimed (claim-vs-action verification for Claude Code). Requires an agentwatch account/API key."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Daud Grewal" }]
+keywords = ["ai", "agents", "claude-code", "observability", "verification", "llm"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
+# Zero runtime dependencies — pure stdlib, exactly like the single-file tool.
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/daudgrewal/agentwatch"
+Repository = "https://github.com/daudgrewal/agentwatch"
+
+[project.scripts]
+agentwatch = "agentwatch:main"
+
+[tool.setuptools]
+py-modules = ["agentwatch"]
